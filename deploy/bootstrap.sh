@@ -9,8 +9,9 @@
 # 可选环境变量（配置区）：
 #   COORDINATOR_TOKEN=<redacted>   # 预置令牌；不设则首次安装自动生成并只显示一次
 #   MUSE_REPO_URL=...               # 仓库地址（默认官方仓库）
-#   MUSE_BRANCH=main                # 分支
-#   MUSE_COMMIT=<40位SHA>           # 锁定提交（推荐：防分支被改写后 root 执行）
+#   MUSE_BRANCH=main                # 分支（仅浮动模式用）
+#   MUSE_COMMIT=<40位SHA>           # 锁定提交（默认内嵌固定 SHA，检出后全等校验）
+#   MUSE_ALLOW_FLOATING=1           # 显式浮动：跟随分支最新（root 执行可变代码，慎用）
 #   MUSE_SRC_DIR=/opt/muse-task-coordinator-src   # 源码检出目录（须 root 所有）
 # 安全提示：先下载脚本看一眼再 sudo 执行，勿 curl | sudo sh 管道直喂；更新时会校验既有
 # 检出的远程地址与预期一致，并禁用 git hooks/fsmonitor。
@@ -19,7 +20,16 @@ umask 022
 
 REPO_URL="${MUSE_REPO_URL:-https://github.com/jimu2000/muse-task-coordinator.git}"
 BRANCH="${MUSE_BRANCH:-main}"
-COMMIT="${MUSE_COMMIT:-}"
+# Default: a pinned full commit, never the mutable branch tip --
+# this script runs as root, so following main by default would
+# execute whatever the branch points at today. Bump this SHA per
+# release; MUSE_COMMIT overrides it, and only an explicit
+# MUSE_ALLOW_FLOATING=1 (with no MUSE_COMMIT) follows the branch.
+DEFAULT_COMMIT="988fdb552f9143513aafef52b2499c3675fe0387"
+COMMIT="${MUSE_COMMIT:-$DEFAULT_COMMIT}"
+if [ -z "${MUSE_COMMIT:-}" ] && [ "${MUSE_ALLOW_FLOATING:-}" = "1" ]; then
+  COMMIT=""
+fi
 SRC_DIR="${MUSE_SRC_DIR:-/opt/muse-task-coordinator-src}"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -78,8 +88,11 @@ if [ -d "$SRC_DIR/.git" ]; then
     echo "既有检出远程地址不符（$remote != $REPO_URL），拒绝更新" >&2
     exit 1
   fi
-  echo "更新源码：$SRC_DIR ($BRANCH)"
+  echo "更新源码：$SRC_DIR (${COMMIT:-$BRANCH})"
   $GIT -C "$SRC_DIR" fetch --quiet origin "$BRANCH"
+  if [ -n "$COMMIT" ] && ! $GIT -C "$SRC_DIR" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+    $GIT -C "$SRC_DIR" fetch --quiet origin "$COMMIT"
+  fi
   if [ -n "$COMMIT" ]; then
     $GIT -C "$SRC_DIR" checkout --quiet "$COMMIT"
   else
@@ -94,8 +107,11 @@ else
       exit 1
     fi
   fi
-  echo "克隆源码：$REPO_URL -> $SRC_DIR ($BRANCH)"
+  echo "克隆源码：$REPO_URL -> $SRC_DIR (${COMMIT:-$BRANCH})"
   $GIT clone --quiet --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"
+  if [ -n "$COMMIT" ] && ! $GIT -C "$SRC_DIR" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+    $GIT -C "$SRC_DIR" fetch --quiet origin "$COMMIT"
+  fi
   [ -z "$COMMIT" ] || $GIT -C "$SRC_DIR" checkout --quiet "$COMMIT"
 fi
 if [ -n "$COMMIT" ]; then

@@ -24,3 +24,5 @@ coordinator-worker-tokens.json
 *.sqlite
 *.sqlite3
 muse-coordinator-backups/
+*.pyc
+*.pyo

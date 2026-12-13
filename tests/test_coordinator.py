@@ -211,7 +211,7 @@ class TestV050(unittest.TestCase):
         q=TaskQueue(); a=q.add("A","p",idempotency_key="k9")
         srv,base=self._srv(q,token="s3cret-token-0123456789abcdef0123")
         with urllib.request.urlopen(base+"/health") as r:  # no auth needed
-            h=json.loads(r.read()); self.assertTrue(h["ok"]); self.assertEqual(h["version"],"0.7.1")
+            h=json.loads(r.read()); self.assertTrue(h["ok"]); self.assertEqual(h["version"],"0.7.2")
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(base+"/api/summary")
         self.assertEqual(cm.exception.code,401)
@@ -9334,3 +9334,36 @@ class TestCodeRabbitPR5Round1(unittest.TestCase):
         finally:
             web.RATE_LIMIT_PER_MIN = old
             srv.shutdown()
+
+class TestV072ChatGPTAudit(unittest.TestCase):
+    def test_child_env_whitelist(self):
+        from coordinator.procutil import safe_env
+        env = safe_env({
+            "PATH": "/usr/bin", "HOME": "/home/x",
+            "OPENAI_API_KEY": "nope", "AWS_SECRET_ACCESS_KEY": "nope",
+            "COORDINATOR_TOKEN": "nope", "MY_SETTING": "yes",
+            "MY_API_KEY": "nope",
+            "MUSE_WORKER_ENV_ALLOW": "MY_SETTING,MY_API_KEY,COORDINATOR_TOKEN"})
+        self.assertEqual(env.get("PATH"), "/usr/bin")
+        self.assertEqual(env.get("MY_SETTING"), "yes")
+        for k in ("OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY",
+                  "COORDINATOR_TOKEN", "MY_API_KEY",
+                  "MUSE_WORKER_ENV_ALLOW"):
+            self.assertNotIn(k, env)
+    def test_worker_client_env_whitelist(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "worker_client_v072", "worker_client.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        env = mod._safe_env({"PATH": "/usr/bin",
+                             "OPENAI_API_KEY": "nope",
+                             "CUSTOM_FLAG": "1",
+                             "MUSE_WORKER_ENV_ALLOW": "CUSTOM_FLAG"})
+        self.assertEqual(env, {"PATH": "/usr/bin",
+                               "CUSTOM_FLAG": "1"})
+    def test_bootstrap_pins_commit_by_default(self):
+        text = open("deploy/bootstrap.sh").read()
+        self.assertIn("DEFAULT_COMMIT=\"988fdb5", text)
+        self.assertIn("MUSE_ALLOW_FLOATING", text)
+        self.assertIn('COMMIT="${MUSE_COMMIT:-$DEFAULT_COMMIT}"', text)

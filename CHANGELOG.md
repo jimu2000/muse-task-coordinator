@@ -1,4 +1,11 @@
 # 更新日志
+## v0.7.2
+- ChatGPT 独立安全审计修复：子进程环境改白名单（`coordinator/procutil.py` 与 `worker_client.py` 双份同步）——此前黑名单只剥已知凭据名，未知密钥（如 OPENAI_API_KEY、AWS_*）会漏给任务命令；现只放行 PATH/HOME/LANG 等基础变量，`MUSE_WORKER_ENV_ALLOW` 可显式 opt-in 额外名字，但密钥样名字（KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL 等）与中枢凭据永不放行。
+- 部署：`deploy/bootstrap.sh` 默认锁定内嵌固定完整 commit SHA（检出后全等校验），不再以 root 跟随可变 main 分支；`MUSE_COMMIT` 可覆盖，仅显式 `MUSE_ALLOW_FLOATING=1` 才浮动跟随分支。
+- Worker 能力字段类型严格化：`required_capabilities`/`capabilities`/`tools` 传对象/数字/布尔返回受控 400（与 Python 一致），不再静默变空列表悄悄放开能力门控；缺省/逗号字符串/列表不变，身份上限配置写错仍 fail-closed 为空上限不砖全站。
+- Worker 通知 webhook 强制 HTTPS（回环 http 除外，与 Python netguard 一致）：明文/非法 URL 不发送、通知保持待补发，不假报送达。
+- 发布包卫生：`.gitignore` 补 `*.pyc/*.pyo`，`.dockerignore` 补 `.wrangler/` 与 `*.pyc/*.pyo`，审计包/镜像不再带 wrangler 账户缓存与字节码。
+测试 Python 246/246（首跑 1 项 flaky error、复跑全绿）、Worker 138/138。
 ## v0.7.1
 - 安全加固审计（Python / Worker / 部署三路，无 P0，P1 全修）：worker 卡片字段限长（caps/tools 64×128、model/cost ≤64、meta 对象深度≤8/≤4KiB，双端）防深嵌套 meta 毒化 hub 与 workers 值撑爆；密钥扫描补齐 heartbeat next_action、worker 卡片、approve response（此前可随信封广播给下一领取者）；限流改主体主桶（换出口 IP 不再绕过）+ 未鉴权 IP 桶；Python anon 模式强制 Host 回环校验防 DNS rebinding，连接数全局/per-IP 上限防慢速耗尽线程；Markdown 产物名/URL 控制字符折叠/百分号编码防注入。
 - 性能型 DoS 收敛：Worker 上游信封按领取扫描缓存父任务计量（保留量以 4MiB 封顶、超限 413 仍报精确字节）、级联失败改迭代邻接表（长链不再递归 O(N²)）、相同拒绝事件 60 秒合并计数（刷拒绝不再挤掉审计）、notified/recovery 改按任务批量 get、无操作 heartbeat 不重写 tasks 值、webhook 5 秒超时+失败 3 次后 60 秒重放冷却；Python 持久化按变更范围保存（未变记录不复制/不哈希/不重写，心跳不再重写归档）。
