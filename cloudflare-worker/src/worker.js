@@ -1,3 +1,57 @@
+
+// Webhook SSRF guard (Python netguard.check_webhook_url parity):
+// https only (loopback http for local dev), no embedded credentials,
+// private/reserved/loopback/link-local IP literals and internal
+// hostnames (incl. cloud metadata) blocked, and when
+// NOTIFY_WEBHOOK_ALLOWED_HOSTS is set (comma list, exact or
+// *.suffix) the host must match it. Set the allowlist in prod:
+// DNS names resolving privately cannot be pinned from a Worker.
+function webhookUrlAllowed(parsed, allowlistRaw) {
+  const host = (parsed.hostname || "").toLowerCase().replace(/\.$/, "")
+    .replace(/^\[(.*)\]$/, "$1");
+  if (!host || parsed.username || parsed.password) return false;
+  const allow = String(allowlistRaw || "").split(",")
+    .map(s => s.trim().toLowerCase().replace(/\.$/, "")).filter(Boolean);
+  const listed = allow.some(e => e.startsWith("*.")
+    ? host.endsWith(e.slice(1)) && host !== e.slice(2)
+    : host === e);
+  if (allow.length && !listed) return false;
+  const loopback = ["localhost", "127.0.0.1", "::1"].includes(host);
+  if (loopback)
+    return parsed.protocol === "http:" && (!allow.length || listed);
+  if (parsed.protocol !== "https:") return false;
+  if (["metadata.google.internal", "metadata.google", "instance-data"]
+        .includes(host)) return false;
+  if (/\.(local|internal|intranet|lan|home|corp)$/.test(host))
+    return false;
+  if (!host.includes(".") && !host.includes(":")) return false;
+  return !isNonPublicIp(host);
+}
+function isNonPublicIp(host) {
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const o = v4.slice(1).map(Number);
+    if (o.some(n => n > 255)) return true;
+    const [a, b] = o;
+    return a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 0 || b === 88 || b === 168)) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 203 && b === 0);
+  }
+  if (host.includes(":")) {  // IPv6 literal
+    const h = host.toLowerCase();
+    return h === "::" || h === "::1" || h.startsWith("fe8") ||
+      h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb") ||
+      h.startsWith("fc") || h.startsWith("fd") || h.startsWith("ff") ||
+      h.startsWith("2001:db8") || h.startsWith("::ffff:127.") ||
+      h.startsWith("::ffff:10.") || h.startsWith("::ffff:192.168.") ||
+      h.startsWith("::ffff:169.254.");
+  }
+  return false;
+}
 // ===== 配置区（部署时改，勿提交真实凭据）=====
 // COORDINATOR_TOKEN 用 wrangler secret 设置；MAX_RETRIES / HEARTBEAT_TIMEOUT_SEC /
 // STALL_TIMEOUT_SEC 可在 wrangler.toml [vars] 覆盖
@@ -322,7 +376,7 @@ const RATE_LIMIT_PER_MIN = 1200, RATE_LIMIT_CREATE_PER_MIN = 600;
 const WORKER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const validWorkerName = (n) => typeof n === "string" && WORKER_NAME_RE.test(n);
 // ===== 配置区结束 =====
-const VERSION = "0.7.2";
+const VERSION = "0.7.3";
 
 const SEC_HEADERS = { "cache-control": "no-store",
   "x-content-type-options": "nosniff", "x-frame-options": "DENY",
@@ -3376,11 +3430,8 @@ export class CoordinatorHub {
     // notification stays pending for owner retry, never settled.
     let parsed;
     try { parsed = new URL(url); } catch { return false; }
-    const loopback = ["localhost", "127.0.0.1", "::1"]
-      .includes(parsed.hostname);
-    if (!(parsed.protocol === "https:" && parsed.hostname) &&
-        !(parsed.protocol === "http:" && loopback))
-      return false;
+    if (!webhookUrlAllowed(parsed,
+        this.env.NOTIFY_WEBHOOK_ALLOWED_HOSTS)) return false;
     try {
       const res = await fetch(url, { method: "POST", redirect: "manual",
         signal: AbortSignal.timeout(5000),

@@ -23,7 +23,7 @@ of re-sending to them, re-attempting only the channels still owed.
 on the delivered record (a deconfigured channel is no longer owed).
 """
 import inspect, urllib.request
-from .netguard import check_url, urlopen
+from .netguard import check_url, check_webhook_url, urlopen
 from .queue import (channel_identity, normalize_lone_surrogates,
                     dumps_js_json, sanitize_text_value, _js_string)
 
@@ -54,10 +54,11 @@ def _task_body_text(task):
 class Notifier:
     def __init__(self, bark_key=BARK_KEY, bark_server=BARK_SERVER,
                  telegram_token=TELEGRAM_BOT_TOKEN, telegram_chat=TELEGRAM_CHAT_ID,
-                 webhook_url=WEBHOOK_URL, sender=None):
+                 webhook_url=WEBHOOK_URL, sender=None, webhook_allowed_hosts=()):
         self.bark_key=bark_key; self.bark_server=bark_server.rstrip("/")
         self.telegram_token=telegram_token; self.telegram_chat=telegram_chat
         self.webhook_url=webhook_url; self._sender=sender or _post
+        self.webhook_allowed_hosts=tuple(webhook_allowed_hosts or ())
     @property
     def configured_channels(self):
         """Channels that will actually be attempted, in send order."""
@@ -109,6 +110,8 @@ class Notifier:
             if name in skip:
                 skipped.append(name); continue
             try:
+                if name == "webhook":
+                    check_webhook_url(url, self.webhook_allowed_hosts)
                 self._sender(url, payload); sent.append(name)
             except Exception:
                 failed.append(name)

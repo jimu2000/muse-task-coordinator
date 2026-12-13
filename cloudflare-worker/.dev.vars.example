@@ -5,6 +5,7 @@ COORDINATOR_TOKEN=change-me-to-a-long-random-token # Required: Bearer token for 
 #COORDINATOR_OWNER_TOKEN=
 # Optional completion/failure webhook:
 #NOTIFY_WEBHOOK_URL=
+#NOTIFY_WEBHOOK_ALLOWED_HOSTS=notify.example,*.hooks.example
 # Optional independent identities (v0.7), set with:
 #   npx wrangler secret put COORDINATOR_WORKER_TOKENS
 # JSON {name: token|{token,capabilities,max_concurrency}}; once set, the

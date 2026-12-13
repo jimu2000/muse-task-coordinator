@@ -16,5 +16,11 @@
         "description": "Optional. Max task retries (default 2)."
       }
     }
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

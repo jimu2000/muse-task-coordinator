@@ -51,7 +51,7 @@ Ground rules: exactly one hub; task background goes in `context` (no shared memo
 
 ```bash
 export HUB='https://<your-hub-url>'
-curl "$HUB/health"          # expect {"ok":true,...,"version":"0.7.2"}
+curl "$HUB/health"          # expect {"ok":true,...,"version":"0.7.3"}
 curl -i "$HUB/api/state"    # expect 401 (no token; root returning unauthorized is also normal — the hub is an API, not a web page)
 ```
 

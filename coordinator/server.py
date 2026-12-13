@@ -86,7 +86,8 @@ def main():
           notifier=Notifier(bark_key=os.environ.get("BARK_KEY", ""),
               telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
               telegram_chat=os.environ.get("TELEGRAM_CHAT_ID", ""),
-              webhook_url=os.environ.get("NOTIFY_WEBHOOK_URL", "")))
+              webhook_url=os.environ.get("NOTIFY_WEBHOOK_URL", ""),
+              webhook_allowed_hosts=tuple(h.strip() for h in os.environ.get("NOTIFY_WEBHOOK_ALLOWED_HOSTS", "").split(",") if h.strip())))
 
 if __name__ == "__main__":
     main()

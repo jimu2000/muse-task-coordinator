@@ -211,7 +211,7 @@ class TestV050(unittest.TestCase):
         q=TaskQueue(); a=q.add("A","p",idempotency_key="k9")
         srv,base=self._srv(q,token="s3cret-token-0123456789abcdef0123")
         with urllib.request.urlopen(base+"/health") as r:  # no auth needed
-            h=json.loads(r.read()); self.assertTrue(h["ok"]); self.assertEqual(h["version"],"0.7.2")
+            h=json.loads(r.read()); self.assertTrue(h["ok"]); self.assertEqual(h["version"],"0.7.3")
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(base+"/api/summary")
         self.assertEqual(cm.exception.code,401)
@@ -9367,3 +9367,47 @@ class TestV072ChatGPTAudit(unittest.TestCase):
         self.assertIn("DEFAULT_COMMIT=\"988fdb5", text)
         self.assertIn("MUSE_ALLOW_FLOATING", text)
         self.assertIn('COMMIT="${MUSE_COMMIT:-$DEFAULT_COMMIT}"', text)
+
+class TestV073ChatGPTReaudit(unittest.TestCase):
+    def test_env_allow_cannot_reopen_exec_channels(self):
+        from coordinator.procutil import safe_env
+        names = ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONPATH",
+                 "NODE_OPTIONS", "GIT_SSH_COMMAND", "SSH_AUTH_SOCK",
+                 "AWS_PROFILE", "MY_WEBHOOK_URL", "CUSTOM_FLAG"]
+        env = safe_env({**{n: "x" for n in names}, "PATH": "/usr/bin",
+                        "MUSE_WORKER_ENV_ALLOW": ",".join(names)})
+        self.assertEqual(env, {"PATH": "/usr/bin",
+                               "CUSTOM_FLAG": "x"})
+    def test_webhook_ssrf_guard(self):
+        from coordinator.netguard import check_webhook_url
+        from coordinator.notify import Notifier
+        for bad in ("https://10.0.0.5/hook",
+                    "https://169.254.169.254/latest/meta-data",
+                    "https://metadata.google.internal/",
+                    "https://svc.internal/hook",
+                    "https://user:pass@notify.example/hook",
+                    "https://[fd00:ec2::254]/"):
+            with self.assertRaises(ValueError, msg=bad):
+                check_webhook_url(bad)
+        check_webhook_url("https://notify.example/hook")
+        check_webhook_url("https://a.hooks.example/hook",
+                          ("*.hooks.example",))
+        with self.assertRaises(ValueError):
+            check_webhook_url("https://evil.example/hook",
+                              ("notify.example",))
+        sent = []
+        n = Notifier(webhook_url="https://192.168.1.1/hook",
+                     sender=lambda u, p: sent.append(u))
+        out = n.notify_detailed("t", "b")
+        self.assertEqual(out["failed"], ["webhook"])
+        self.assertEqual(sent, [])
+    def test_wrangler_pinned_and_package_excludes_git(self):
+        import json as _json
+        pkg = _json.load(open("cloudflare-worker/package.json"))
+        ver = pkg["devDependencies"]["wrangler"]
+        self.assertRegex(ver, r"^\d+\.\d+\.\d+$")  # exact, no range
+        lock = _json.load(open("cloudflare-worker/package-lock.json"))
+        self.assertEqual(
+            lock["packages"]["node_modules/wrangler"]["version"], ver)
+        self.assertIn(".git/", open(".dockerignore").read())
+        self.assertIn("export-ignore", open(".gitattributes").read())

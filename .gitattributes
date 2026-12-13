@@ -1,0 +1,14 @@
+# git archive / audit-package hygiene: never ship VCS metadata,
+# caches, local secrets or installed deps in an exported package.
+.github/ export-ignore
+.wrangler/ export-ignore
+cloudflare-worker/.wrangler/ export-ignore
+node_modules/ export-ignore
+cloudflare-worker/node_modules/ export-ignore
+__pycache__/ export-ignore
+*.pyc export-ignore
+*.pyo export-ignore
+.dev.vars export-ignore
+cloudflare-worker/.dev.vars export-ignore
+*.db export-ignore
+backups/ export-ignore

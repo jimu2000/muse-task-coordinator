@@ -1,4 +1,9 @@
 # 更新日志
+## v0.7.3
+- ChatGPT 复审修复：`MUSE_WORKER_ENV_ALLOW` 收紧——opt-in 不再能放行动态加载/解释器启动钩子（LD_*/DYLD_*/PYTHON*/NODE_*/RUBY/PERL 等）、VCS/SSH/Docker/云配置指针（GIT_*/SSH_*/DOCKER_*/AWS_*/AZURE_*/GOOGLE_* 等）与带凭据的 *_URL/*_URI/*_DSN 变量，opt-in 上限 32 个名字、单名 ≤64 字符（`coordinator/procutil.py` 与 `worker_client.py` 双份同步）。
+- 通知 webhook SSRF 加固（Python/Worker 双端）：新增 `NOTIFY_WEBHOOK_ALLOWED_HOSTS` 白名单（逗号分隔，精确或 `*.suffix`，生产建议必设）；默认拦截私网/保留/回环/链路本地 IP 字面量、内网后缀（.local/.internal 等）、云元数据主机名与 URL 内嵌凭据；被拦不发送、通知保持待补发。回环 http 仅本地开发且无白名单（或白名单命中）时允许。
+- 依赖锁定：`cloudflare-worker` 将 wrangler 精确锁定为 devDependency 并提交 `package-lock.json`（此前 `npx wrangler` 拉浮动最新版），Node 要求 ≥22。
+- 发布包卫生：`.dockerignore` 显式排除 `.git/` 与 `node_modules/`；新增 `.gitattributes` export-ignore，`git archive`/审计包不再带 .github、wrangler 缓存、字节码与本地密钥文件。
 ## v0.7.2
 - ChatGPT 独立安全审计修复：子进程环境改白名单（`coordinator/procutil.py` 与 `worker_client.py` 双份同步）——此前黑名单只剥已知凭据名，未知密钥（如 OPENAI_API_KEY、AWS_*）会漏给任务命令；现只放行 PATH/HOME/LANG 等基础变量，`MUSE_WORKER_ENV_ALLOW` 可显式 opt-in 额外名字，但密钥样名字（KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL 等）与中枢凭据永不放行。
 - 部署：`deploy/bootstrap.sh` 默认锁定内嵌固定完整 commit SHA（检出后全等校验），不再以 root 跟随可变 main 分支；`MUSE_COMMIT` 可覆盖，仅显式 `MUSE_ALLOW_FLOATING=1` 才浮动跟随分支。
