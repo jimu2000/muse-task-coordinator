@@ -31,13 +31,18 @@ def _artifact_line(a):
         return f"- 产物: [{name}]({safe})"
     return f"- 产物: {name}" + (f" ({md_escape(url)})" if url else "")
 
-def summarize(queue):
-    """Markdown summary of all task results, incl. artifact references."""
+def summarize(queue, tasks=None, page=None):
+    """Markdown summary, incl. artifact references.
+
+    Default (tasks=None) covers the whole queue -- the export path.
+    A bounded read passes its page slice plus the page fields: the
+    header still counts the whole queue, the sections cover only
+    the page, and a truncated page says so (Worker parity)."""
     counts=queue.counts()
     lines=[f"# 任务汇总 done={counts['done']} failed={counts['failed']} pending={counts['pending']} "
            f"running={counts.get('running',0)} input_required={counts.get('input_required',0)} "
            f"canceled={counts.get('canceled',0)}",""]
-    for t in queue.all():
+    for t in queue.all() if tasks is None else tasks:
         mark={"done":"✅","failed":"❌","canceled":"🚫","input_required":"❓"}.get(t.status.value,"⏳")
         lines.append(f"## {mark} {md_escape(t.title)} ({t.id})")
         if t.status==TaskStatus.INPUT_REQUIRED and getattr(t,"input_request",None):
@@ -52,15 +57,32 @@ def summarize(queue):
         for a in getattr(t, "artifacts", []) or []:
             lines.append(_artifact_line(a))
         lines.append("")
+    if page and page.get("has_more"):
+        lines.append(
+            f"> 仅显示第 {page['offset'] + 1}–"
+            f"{page['offset'] + page['count']} 条，共 {page['total']} 条；"
+            "用 limit/offset 翻页（按 next_offset 前进），"
+            "或 GET /api/export.md 导出全部。")
+        lines.append("")
     # Encodable output even for a directly-mutated task object.
     return normalize_lone_surrogates("\n".join(lines))
 
-def summary_dict(queue, version=""):
-    """JSON summary for /api/summary (same shape on Python and Worker hubs)."""
+def summary_dict(queue, version="", tasks=None, page=None):
+    """JSON summary for /api/summary (same shape on Python and Worker hubs).
+
+    tasks/page carry one bounded-read page (see summarize); counts
+    and total always describe the whole queue, and the pagination
+    fields ride along only when a page is given."""
     workers=queue.workers()
-    return sanitize_text_value(
-        {"version": version, "counts": queue.counts(),
-            "total": len(queue.all()),
+    page_tasks = queue.all() if tasks is None else tasks
+    out = {"version": version, "counts": queue.counts(),
+            "total": len(queue.all())}
+    if page:
+        out.update({k: page[k] for k in
+                    ("limit", "offset", "has_more", "next_offset",
+                     "page_bytes", "page_byte_budget")})
+    out.update(
+        {
             "workers": {"total": len(workers),
                         "online": sum(1 for w in workers if w["online"]),
                         # Dispatch order + weekly free quota, so the
@@ -103,5 +125,6 @@ def summary_dict(queue, version=""):
                                    False)),
                        "created_at": t.created_at, "finished_at": t.finished_at,
                        "updated_at": getattr(t, "updated_at", t.created_at)}
-                      for t in queue.all()],
-            "markdown": summarize(queue)})
+                      for t in page_tasks],
+            "markdown": summarize(queue, tasks=page_tasks, page=page)})
+    return sanitize_text_value(out)
