@@ -47,13 +47,39 @@ retries/fails explicitly instead of looping forever on the same
 rejected output after lease expiry. Heartbeat/result echo the claim_id
 from the envelope, so a stale attempt cannot move a re-claimed task.
 """
-import argparse, collections, json, os, signal, subprocess, sys, threading, time, urllib.parse, urllib.request, urllib.error, uuid
+import argparse, collections, json, os, re, signal, subprocess, sys, threading, time, urllib.parse, urllib.request, urllib.error, uuid
 
 _SECRET_ENV = ("COORDINATOR_TOKEN", "COORDINATOR_OWNER_TOKEN",
                "COORDINATOR_WORKER_TOKENS", "BARK_KEY",
                "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                "NOTIFY_WEBHOOK_URL", "CF_API_TOKEN",
                "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+# Whitelist, not blacklist (coordinator/procutil parity): unknown
+# credential names (OPENAI_API_KEY, AWS_*, ...) must not ride into
+# the task command. MUSE_WORKER_ENV_ALLOW opts extra names in;
+# hard-secret-looking names never pass.
+_ALLOWED_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL",
+                "LC_CTYPE", "LC_MESSAGES", "TZ", "TERM", "TMPDIR",
+                "SHELL", "PWD", "HOSTNAME", "SystemRoot", "WINDIR",
+                "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA",
+                "LOCALAPPDATA", "NUMBER_OF_PROCESSORS",
+                "PROCESSOR_ARCHITECTURE", "OS")
+_SECRET_NAME = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH)", re.I)
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _safe_env(env=None):
+    src = os.environ if env is None else env
+    allow = set(_ALLOWED_ENV)
+    for name in (src.get("MUSE_WORKER_ENV_ALLOW") or "").split(","):
+        name = name.strip()
+        if _ENV_NAME.match(name):
+            allow.add(name)
+    return {k: v for k, v in src.items()
+            if k in allow and k not in _SECRET_ENV
+            and k != "MUSE_WORKER_ENV_ALLOW"
+            and not _SECRET_NAME.search(k)}
 
 # Grace for reader/writer threads to finish after the child exits; a
 # thread still alive after this means a grandchild inherited the pipe,
@@ -192,8 +218,7 @@ def _run_capped(command, input_text, timeout=3600, cap=256 * 1024):
       stays bounded and the failure is still raised.
     """
     deadline = None if timeout is None else time.monotonic() + timeout
-    env = {k: v for k, v in os.environ.items()
-           if k not in _SECRET_ENV}
+    env = _safe_env()
     p = _spawn(command, env)
     out, err, errors, overflow = [], collections.deque(), [], []
 

@@ -151,7 +151,7 @@ test("health, summary, events, idempotency, artifacts", async () => {
   const health = await h.fetch(new Request("https://localhost/health"));  // no auth
   assert.equal(health.status, 200);
   const hj = await health.json();
-  assert.equal(hj.ok, true); assert.equal(hj.version, "0.7.1");
+  assert.equal(hj.ok, true); assert.equal(hj.version, "0.7.2");
   assert.equal((await h.fetch(new Request("https://localhost/api/summary"))).status, 401);
   const auth = { authorization: "Bearer s3cret-token-0123456789abcdef0123" };
   const r1 = await post(h, "/api/tasks",
@@ -7242,5 +7242,32 @@ test("archived unconfirmed stays inventoried and resendable",
       { task_ids: ["old"] })).json();
     assert.deepEqual(out.delivered, ["old"]);
     assert.equal(store.get("notified:old").confirmed, true);
+  } finally { globalThis.fetch = origFetch; }
+});
+
+test("v0.7.2: mistyped capabilities are 400, webhook https only", async () => {
+  const h = hub();
+  for (const bad of [{ coding: true }, 42, true]) {
+    assert.equal((await post(h, "/api/tasks",
+      { title: "X", required_capabilities: bad })).status, 400);
+    assert.equal((await post(h, "/api/workers",
+      { worker: "w1", capabilities: bad })).status, 400);
+    assert.equal((await post(h, "/api/claim",
+      { worker: "w1", capabilities: bad })).status, 400);
+  }
+  // absent / string / list still fine
+  assert.equal((await post(h, "/api/tasks",
+    { title: "ok", required_capabilities: "coding" })).status, 201);
+  // plaintext non-loopback webhook: never fetched, not delivered
+  const h2 = hub({ NOTIFY_WEBHOOK_URL: "http://notify.example/hook" });
+  const origFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; return new Response("x", { status: 200 }); };
+  try {
+    assert.equal(await h2.notify({ status: "done", id: "t1", title: "x", result: "y" }), false);
+    assert.equal(fetched, 0);
+    const h3 = hub({ NOTIFY_WEBHOOK_URL: "https://notify.example/hook" });
+    assert.equal(await h3.notify({ status: "done", id: "t1", title: "x", result: "y" }), true);
+    assert.equal(fetched, 1);
   } finally { globalThis.fetch = origFetch; }
 });

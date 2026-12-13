@@ -322,7 +322,7 @@ const RATE_LIMIT_PER_MIN = 1200, RATE_LIMIT_CREATE_PER_MIN = 600;
 const WORKER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const validWorkerName = (n) => typeof n === "string" && WORKER_NAME_RE.test(n);
 // ===== 配置区结束 =====
-const VERSION = "0.7.1";
+const VERSION = "0.7.2";
 
 const SEC_HEADERS = { "cache-control": "no-store",
   "x-content-type-options": "nosniff", "x-frame-options": "DENY",
@@ -453,8 +453,19 @@ function normalizeCaps(caps, trustedCeiling = false) {
   // auth, maintenance included). Labels still normalize and
   // dedupe exactly as declarations do; a declaration filtered
   // to that ceiling is bounded by the config itself.
+  if (caps == null) return [];
   if (typeof caps === "string") caps = caps.split(",");
-  if (!Array.isArray(caps)) caps = [];
+  if (!Array.isArray(caps)) {
+    // A mistyped container (object/number/boolean) is a controlled
+    // 400, never a silent []: required_capabilities written wrong
+    // must not quietly drop the capability gate (Python parity).
+    // trustedCeiling is operator config: a malformed ceiling fails
+    // closed to no capabilities instead of bricking every route.
+    if (trustedCeiling) return [];
+    const e = new Error(
+      "capabilities must be a list or comma string");
+    e.status = 400; throw e;
+  }
   const out = [], seen = new Set();
   for (const c of caps || []) {
     const v = sanitizeText(String(c).trim());
@@ -3359,6 +3370,17 @@ export class CoordinatorHub {
   // Notification failure never fails the result itself.
   async notify(task) {
     const url = this.env.NOTIFY_WEBHOOK_URL; if (!url) return false;
+    // HTTPS only (loopback http excepted), Python netguard parity:
+    // task results must not travel plaintext to a mistyped or
+    // downgraded webhook. An invalid URL is not delivery -- the
+    // notification stays pending for owner retry, never settled.
+    let parsed;
+    try { parsed = new URL(url); } catch { return false; }
+    const loopback = ["localhost", "127.0.0.1", "::1"]
+      .includes(parsed.hostname);
+    if (!(parsed.protocol === "https:" && parsed.hostname) &&
+        !(parsed.protocol === "http:" && loopback))
+      return false;
     try {
       const res = await fetch(url, { method: "POST", redirect: "manual",
         signal: AbortSignal.timeout(5000),

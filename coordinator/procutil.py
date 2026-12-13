@@ -5,7 +5,7 @@ worker-produced prompt/context): it must not inherit coordinator tokens
 or notify credentials from the environment, and its output is capped
 while reading so a runaway command cannot OOM the worker.
 """
-import collections, os, signal, subprocess, threading, time
+import collections, os, re, signal, subprocess, threading, time
 
 SECRET_ENV = ("COORDINATOR_TOKEN", "COORDINATOR_OWNER_TOKEN",
               "COORDINATOR_WORKER_TOKENS", "BARK_KEY",
@@ -22,11 +22,36 @@ _THREAD_JOIN_TIMEOUT = 5.0
 _TERMINATE_GRACE = 1.0
 
 
+# Whitelist, not blacklist (ChatGPT audit v0.7.2): a blacklist only
+# strips the credential names we remembered; an unknown one
+# (OPENAI_API_KEY, AWS_*, ...) would ride into the least-trusted
+# task command. Only boring process basics pass by default. An
+# operator may opt extra names in via MUSE_WORKER_ENV_ALLOW
+# (comma-separated names), but hard-secret names -- the hub list
+# above or anything that looks like a key/token/secret/password/
+# credential -- never pass, even when opted in.
+ALLOWED_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL",
+               "LC_CTYPE", "LC_MESSAGES", "TZ", "TERM", "TMPDIR",
+               "SHELL", "PWD", "HOSTNAME", "SystemRoot", "WINDIR",
+               "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA",
+               "LOCALAPPDATA", "NUMBER_OF_PROCESSORS",
+               "PROCESSOR_ARCHITECTURE", "OS")
+_SECRET_NAME = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH)", re.I)
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 def safe_env(env=None):
-    env = dict(os.environ if env is None else env)
-    for k in SECRET_ENV:
-        env.pop(k, None)
-    return env
+    src = os.environ if env is None else env
+    allow = set(ALLOWED_ENV)
+    for name in (src.get("MUSE_WORKER_ENV_ALLOW") or "").split(","):
+        name = name.strip()
+        if _ENV_NAME.match(name):
+            allow.add(name)
+    return {k: v for k, v in src.items()
+            if k in allow and k not in SECRET_ENV
+            and k != "MUSE_WORKER_ENV_ALLOW"
+            and not _SECRET_NAME.search(k)}
 
 
 def _spawn(command, env, encoding="utf-8"):

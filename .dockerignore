@@ -23,3 +23,7 @@ coordinator-worker-tokens.json
 *.sqlite
 *.sqlite3
 muse-coordinator-backups/
+.wrangler/
+cloudflare-worker/.wrangler/
+*.pyc
+*.pyo

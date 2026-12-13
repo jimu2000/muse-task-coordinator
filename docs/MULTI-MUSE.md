@@ -50,7 +50,7 @@
 
 ```bash
 export HUB='https://<你的中枢地址>'
-curl "$HUB/health"          # 期望 {"ok":true,...,"version":"0.7.1"}
+curl "$HUB/health"          # 期望 {"ok":true,...,"version":"0.7.2"}
 curl -i "$HUB/api/state"    # 期望 401（无令牌拒绝；根路径回 unauthorized 也正常，中枢是 API 不是说明页）
 ```
 
