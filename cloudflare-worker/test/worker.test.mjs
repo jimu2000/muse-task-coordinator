@@ -151,7 +151,7 @@ test("health, summary, events, idempotency, artifacts", async () => {
   const health = await h.fetch(new Request("https://localhost/health"));  // no auth
   assert.equal(health.status, 200);
   const hj = await health.json();
-  assert.equal(hj.ok, true); assert.equal(hj.version, "0.7.2");
+  assert.equal(hj.ok, true); assert.equal(hj.version, "0.7.3");
   assert.equal((await h.fetch(new Request("https://localhost/api/summary"))).status, 401);
   const auth = { authorization: "Bearer s3cret-token-0123456789abcdef0123" };
   const r1 = await post(h, "/api/tasks",
@@ -7268,6 +7268,32 @@ test("v0.7.2: mistyped capabilities are 400, webhook https only", async () => {
     assert.equal(fetched, 0);
     const h3 = hub({ NOTIFY_WEBHOOK_URL: "https://notify.example/hook" });
     assert.equal(await h3.notify({ status: "done", id: "t1", title: "x", result: "y" }), true);
+    assert.equal(fetched, 1);
+  } finally { globalThis.fetch = origFetch; }
+});
+
+test("v0.7.3: webhook allowlist + internal hosts blocked", async () => {
+  const origFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; return new Response("x", { status: 200 }); };
+  try {
+    for (const env of [
+      { NOTIFY_WEBHOOK_URL: "https://10.0.0.5/hook" },
+      { NOTIFY_WEBHOOK_URL: "https://169.254.169.254/latest" },
+      { NOTIFY_WEBHOOK_URL: "https://metadata.google.internal/" },
+      { NOTIFY_WEBHOOK_URL: "https://svc.internal/hook" },
+      { NOTIFY_WEBHOOK_URL: "https://user:pass@notify.example/hook" },
+      { NOTIFY_WEBHOOK_URL: "https://evil.example/hook",
+        NOTIFY_WEBHOOK_ALLOWED_HOSTS: "notify.example" },
+    ]) {
+      assert.equal(await hub(env).notify(
+        { status: "done", id: "t", title: "x", result: "y" }), false);
+    }
+    assert.equal(fetched, 0);
+    const ok = hub({ NOTIFY_WEBHOOK_URL: "https://a.hooks.example/hook",
+                     NOTIFY_WEBHOOK_ALLOWED_HOSTS: "*.hooks.example" });
+    assert.equal(await ok.notify(
+      { status: "done", id: "t", title: "x", result: "y" }), true);
     assert.equal(fetched, 1);
   } finally { globalThis.fetch = origFetch; }
 });

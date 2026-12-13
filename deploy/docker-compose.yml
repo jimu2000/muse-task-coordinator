@@ -24,6 +24,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+      NOTIFY_WEBHOOK_ALLOWED_HOSTS: ${NOTIFY_WEBHOOK_ALLOWED_HOSTS:-}
     volumes:
       - coordinator-data:/data
     ports:

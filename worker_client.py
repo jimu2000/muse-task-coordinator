@@ -65,21 +65,30 @@ _ALLOWED_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL",
                 "LOCALAPPDATA", "NUMBER_OF_PROCESSORS",
                 "PROCESSOR_ARCHITECTURE", "OS")
 _SECRET_NAME = re.compile(
-    r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH)", re.I)
+    r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|AUTH|SESSION|COOKIE|CERT|DSN)", re.I)
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# v0.7.3: opt-in must not re-open code-exec / credential channels:
+# dynamic-loader and interpreter startup hooks, VCS/SSH/cloud config
+# pointers, and credential-bearing URL vars never pass, even opted in.
+_DANGEROUS_ENV = re.compile(
+    r"^(LD_|DYLD_|_?JAVA_|PYTHON|NODE_|RUBY|PERL|PHP_|BASH_|ZSH|"
+    r"GIT_|SSH_|DOCKER_|KUBECONFIG|AWS_|AZURE_|GOOGLE_|GCLOUD_|"
+    r"OPENAI_|ANTHROPIC_|ENV$|ZDOTDIR$|IFS$|PS4$|SHELLOPTS$|"
+    r"DATABASE_URL$|REDIS_URL$|.*_URL$|.*_URI$|.*_DSN$)", re.I)
 
 
 def _safe_env(env=None):
     src = os.environ if env is None else env
     allow = set(_ALLOWED_ENV)
-    for name in (src.get("MUSE_WORKER_ENV_ALLOW") or "").split(","):
+    for name in (src.get("MUSE_WORKER_ENV_ALLOW") or "").split(",")[:32]:
         name = name.strip()
-        if _ENV_NAME.match(name):
+        if len(name) <= 64 and _ENV_NAME.match(name):
             allow.add(name)
     return {k: v for k, v in src.items()
             if k in allow and k not in _SECRET_ENV
             and k != "MUSE_WORKER_ENV_ALLOW"
-            and not _SECRET_NAME.search(k)}
+            and not _SECRET_NAME.search(k)
+            and not _DANGEROUS_ENV.search(k)}
 
 # Grace for reader/writer threads to finish after the child exits; a
 # thread still alive after this means a grandchild inherited the pipe,
