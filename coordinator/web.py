@@ -182,6 +182,83 @@ def _task_dict(t):
     out["notification_delivered_channels"] = channels
     return out
 
+# Bounded full reads (Worker parity, READ_PAGE_* in worker.js):
+# /api/tasks, /api/summary, /api/state and the board return one
+# page bounded by task count AND cumulative serialized-body bytes,
+# so a queue near MAX_TASKS cannot produce an unbounded response.
+READ_PAGE_DEFAULT_LIMIT = 100
+READ_PAGE_MAX_LIMIT = 200
+READ_PAGE_MAX_BYTES = 4 * 1024 * 1024
+_JS_SAFE_INTEGER_MAX = 2 ** 53 - 1
+
+def _parse_read_page(qs):
+    """(limit, offset) or None on a bad query (Worker parseReadPage).
+
+    Both must be unsigned decimal integers when present (limit >= 1,
+    clamped to READ_PAGE_MAX_LIMIT; offset may run past the end and
+    yields an empty page); anything else is a controlled 400, never
+    a silent full read. An offset past the JS safe-integer range is
+    likewise refused -- echoed back it could not round-trip."""
+    raw_limit, raw_offset = qs.get("limit"), qs.get("offset")
+    for raw in (raw_limit, raw_offset):
+        if raw is not None and not (raw.isascii() and raw.isdigit()):
+            return None
+    # Strip leading zeros before int(): a few thousand digits would
+    # otherwise trip Python's int-conversion cap instead of parsing
+    # like the Worker's Number().
+    limit = READ_PAGE_DEFAULT_LIMIT if raw_limit is None else \
+        min(int(raw_limit.lstrip("0") or "0"), READ_PAGE_MAX_LIMIT) \
+        if len(raw_limit.lstrip("0")) <= 3 else READ_PAGE_MAX_LIMIT
+    if limit < 1:
+        return None
+    if raw_offset is None:
+        offset = 0
+    else:
+        digits = raw_offset.lstrip("0") or "0"
+        if len(digits) > 16:
+            return None
+        offset = int(digits)
+        if offset > _JS_SAFE_INTEGER_MAX:
+            return None
+    return limit, offset
+
+def _serialized_task_bytes(task_dict):
+    """UTF-8 bytes of the compact JS JSON form (Worker
+    serializedBytes(taskDict)): the shared page-budget measure.
+    A lone surrogate (delivered-channel identity) serializes as a
+    6-byte \\udXXX escape in JS; surrogatepass would count 3."""
+    text = dumps_js_json(task_dict, ensure_ascii=False)
+    lone = sum(1 for ch in text if 0xD800 <= ord(ch) <= 0xDFFF)
+    return len(text.encode("utf-8", "surrogatepass")) + 3 * lone
+
+def _read_page(tasks, limit, offset):
+    """Cut one bounded-read page (Worker renderBudgetedPage).
+
+    Returns (page_tasks, page_dicts, fields): the first task of a
+    page is always returned however large, bodies are never
+    truncated, and next_offset points at the first unreturned
+    task when count or byte budget cuts the page short."""
+    page_tasks, page_dicts = [], []
+    index, page_bytes = offset, 0
+    end = min(len(tasks), offset + limit)
+    while index < end:
+        task_dict = _task_dict(tasks[index])
+        item_bytes = _serialized_task_bytes(task_dict)
+        if page_tasks and page_bytes + item_bytes > READ_PAGE_MAX_BYTES:
+            break
+        page_bytes += item_bytes
+        page_tasks.append(tasks[index])
+        page_dicts.append(task_dict)
+        index += 1
+    has_more = index < len(tasks)
+    fields = {"total": len(tasks), "limit": limit, "offset": offset,
+              "has_more": has_more,
+              "next_offset": index if has_more else None,
+              "page_bytes": page_bytes,
+              "page_byte_budget": READ_PAGE_MAX_BYTES,
+              "count": len(page_tasks)}
+    return page_tasks, page_dicts, fields
+
 RATE_LIMIT_PER_MIN = 1200       # per principal+IP; worker poll is ~12/min
 RATE_LIMIT_CREATE_PER_MIN = 600  # task creation, per principal+IP
 
@@ -433,19 +510,51 @@ def make_handler(queue, store=None, token="", notifier=None, heartbeat_timeout=3
             if path != "/api/templates" and not self._owner_authorized(principal):
                 return self._send(403, '{"error":"owner token required"}')
             queue.reap_stale(heartbeat_timeout)
+            # Bounded full reads (Worker parity): one page bounded
+            # by count AND serialized bytes; counts/total describe
+            # the whole queue, next_offset points at the first
+            # unreturned task. /api/export.md stays the full report.
+            # keep_blank_values: ?limit= is a bad query (400), not
+            # an absent one -- Worker URLSearchParams parity.
+            read_page = _parse_read_page(
+                {k: v[0] for k, v in parse_qs(
+                    parsed.query, keep_blank_values=True).items()}
+            ) if path in (
+                "/api/tasks", "/api/summary", "/api/state", "/") else None
+            if path in ("/api/tasks", "/api/summary", "/api/state", "/") \
+                    and read_page is None:
+                return self._send(400, dumps_js_json(
+                    {"error": "limit/offset must be unsigned "
+                              "integers (limit >= 1)"}))
+            page_tasks = page_dicts = page_fields = None
+            if read_page is not None:
+                page_tasks, page_dicts, page_fields = _read_page(
+                    queue.all(), *read_page)
             if path == "/api/workers":
                 self._send(200, dumps_js_json({"workers": queue.workers()}, ensure_ascii=False))
             elif path == "/api/tasks":
-                self._send(200, dumps_js_json({"counts": queue.counts(),
-                    "tasks": [_task_dict(t) for t in queue.all()]}))
+                self._send(200, dumps_js_json(
+                    {"counts": queue.counts(), "tasks": page_dicts,
+                     **{k: page_fields[k] for k in
+                        ("total", "limit", "offset", "has_more",
+                         "next_offset", "page_bytes",
+                         "page_byte_budget")}}))
             elif path == "/api/templates":
                 self._send(200, dumps_js_json(TEMPLATES, ensure_ascii=False))
             elif path == "/api/summary":
-                self._send(200, dumps_js_json(summary_dict(queue, __version__), ensure_ascii=False))
+                self._send(200, dumps_js_json(
+                    summary_dict(queue, __version__, tasks=page_tasks,
+                                 page=page_fields),
+                    ensure_ascii=False))
             elif path == "/api/state":
                 self._send(200, dumps_js_json({
                     "version": __version__, "counts": queue.counts(),
-                    "tasks": {t.id: _task_dict(t) for t in queue.all()},
+                    "tasks": {t.id: d for t, d in
+                              zip(page_tasks, page_dicts)},
+                    **{k: page_fields[k] for k in
+                       ("total", "limit", "offset", "has_more",
+                        "next_offset", "page_bytes",
+                        "page_byte_budget")},
                     "workers": {w["name"]: w for w in queue.workers()},
                     "events": queue.events(limit=100)}))
             elif path == "/api/export.md":
@@ -477,14 +586,27 @@ def make_handler(queue, store=None, token="", notifier=None, heartbeat_timeout=3
                 rows = "".join(f"<tr><td>{html.escape(t.title)}</td><td>{t.status.value}</td>"
                                f"<td>{html.escape(t.claimed_by)}</td>"
                                f"<td>{html.escape(result_text(t))} {art(t)}</td></tr>"
-                               for t in queue.all())
+                               for t in page_tasks)
                 evs = "\n".join(f"#{e['seq']} {e['type']} task={e['task_id']} worker={e['worker']}"
                                 for e in queue.events(limit=30))
+                # Same page as the JSON reads; next-page link from
+                # the same next_offset (Worker parity).
+                next_link = (
+                    f' <a href="/?limit={page_fields["limit"]}&amp;offset='
+                    f'{page_fields["next_offset"]}">下一页</a>'
+                    if page_fields["has_more"] else "")
+                page_note = (
+                    f"<p>第 {page_fields['offset'] + 1 if page_fields['count'] else page_fields['offset']}–"
+                    f"{page_fields['offset'] + page_fields['count']} 条 / "
+                    f"共 {page_fields['total']} 条{next_link}"
+                    "（完整报告 GET /api/export.md）</p>"
+                    if page_fields["has_more"] or page_fields["offset"]
+                    else "")
                 self._send(200, normalize_lone_surrogates(
                     f"""<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=5>
 <title>Muse Task Coordinator</title><h1>任务看板 {queue.counts()}</h1>
 <p>协作者: {html.escape(", ".join(w["name"]+("●" if w["online"] else "○")+"["+",".join(w.get("capabilities") or [])+"]" for w in queue.workers()) or "无")}
-<button onclick="exportMarkdown()">导出汇总报告</button></p>
+<button onclick="exportMarkdown()">导出汇总报告（本页）</button></p>{page_note}
 <script>
 async function exportMarkdown() {{
   // Export from the already-rendered summary: the bearer token is
@@ -496,7 +618,7 @@ async function exportMarkdown() {{
 }}
 </script><table border=1 cellspacing=0 cellpadding=6><tr><th>任务<th>状态<th>执行者<th>结果/产物{rows}</table>
 <h2>事件 Trace</h2><pre>{html.escape(evs)}</pre>
-<pre id="summary">{html.escape(summarize(queue))}</pre>"""),
+<pre id="summary">{html.escape(summarize(queue, tasks=page_tasks, page=page_fields))}</pre>"""),
                     "text/html; charset=utf-8")
             else: self._send(404, "{}")
         def do_POST(self):
@@ -523,10 +645,31 @@ async function exportMarkdown() {{
                 return self._send(429, '{"error":"rate limited"}',
                                   headers={"Retry-After": "60"})
             try:
-                if not 0 <= int(self.headers.get("Content-Length", 0)) <= BODY_MAX_BYTES:
-                    return self._send(413, '{"error":"bad or oversized request body"}')
+                content_length = int(
+                    self.headers.get("Content-Length", 0))
             except (TypeError, ValueError):
                 return self._send(400, '{"error":"bad content-length"}')
+            if not 0 <= content_length <= BODY_MAX_BYTES:
+                # Drain a just-oversized body before answering 413:
+                # closing with unread bytes in flight resets the
+                # connection and the client sees BrokenPipe instead
+                # of the 413 (audit low #2). The drain is bounded
+                # -- a declared-huge body is not read to the end;
+                # that connection is closed after the response.
+                drain = min(content_length, 4 * BODY_MAX_BYTES) \
+                    if content_length > 0 else 0
+                try:
+                    while drain > 0:
+                        chunk = self.rfile.read(min(65536, drain))
+                        if not chunk:
+                            break
+                        drain -= len(chunk)
+                except OSError:
+                    drain = -1
+                if drain != 0 or content_length > 4 * BODY_MAX_BYTES:
+                    self.close_connection = True
+                return self._send(
+                    413, '{"error":"bad or oversized request body"}')
             try: body = self._json()
             except Exception: return self._send(400, '{"error":"bad json"}')
             if not isinstance(body, dict): body = {"value": body}

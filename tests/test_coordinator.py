@@ -211,7 +211,7 @@ class TestV050(unittest.TestCase):
         q=TaskQueue(); a=q.add("A","p",idempotency_key="k9")
         srv,base=self._srv(q,token="s3cret-token-0123456789abcdef0123")
         with urllib.request.urlopen(base+"/health") as r:  # no auth needed
-            h=json.loads(r.read()); self.assertTrue(h["ok"]); self.assertEqual(h["version"],"0.7.1")
+            h=json.loads(r.read()); self.assertTrue(h["ok"]); self.assertEqual(h["version"],"0.7.4")
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(base+"/api/summary")
         self.assertEqual(cm.exception.code,401)
@@ -1242,6 +1242,83 @@ class TestCodeRabbitPR1Round2(unittest.TestCase):
         apply_message(q,result_msg(a.id,"w",True,result="fresh",
                                    claim_id=a.claim_id))
         self.assertEqual((a.status,a.result),(TaskStatus.DONE,"fresh"))
+
+    def test_python_bounded_reads_paginate_like_worker(self):
+        # Audit low #1: Python /api/tasks|summary|state|board page
+        # by count AND serialized bytes, same fields as the Worker.
+        import json, urllib.request, urllib.error
+        q=TaskQueue()
+        for i in range(5): q.add(f"T{i}","p")
+        srv,base=self._srv(q)
+        def get(path):
+            try:
+                with urllib.request.urlopen(base+path) as r:
+                    return r.status,r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code,e.read().decode()
+        code,body=get("/api/tasks?limit=2")
+        page=json.loads(body)
+        self.assertEqual(code,200)
+        self.assertEqual([t["title"] for t in page["tasks"]],["T0","T1"])
+        self.assertEqual((page["total"],page["limit"],page["offset"],
+                          page["has_more"],page["next_offset"],
+                          page["page_byte_budget"]),
+                         (5,2,0,True,2,4*1024*1024))
+        self.assertGreater(page["page_bytes"],0)
+        self.assertEqual(page["counts"]["pending"],5)  # whole queue
+        code,body=get(f"/api/tasks?limit=2&offset={page['next_offset']}")
+        page2=json.loads(body)
+        self.assertEqual([t["title"] for t in page2["tasks"]],["T2","T3"])
+        code,body=get("/api/tasks?limit=999")  # clamped to 200
+        self.assertEqual(json.loads(body)["limit"],200)
+        code,body=get("/api/tasks?offset=99")  # past end: empty page
+        empty=json.loads(body)
+        self.assertEqual((empty["tasks"],empty["has_more"],
+                          empty["next_offset"]),([],False,None))
+        for bad in ("limit=0","limit=-1","limit=1.5","limit=",
+                    "offset=abc","offset="+"9"*20):
+            code,_=get("/api/tasks?"+bad)
+            self.assertEqual(code,400,bad)
+        code,body=get("/api/summary?limit=2")
+        summary=json.loads(body)
+        self.assertEqual(len(summary["tasks"]),2)
+        self.assertEqual(summary["next_offset"],2)
+        self.assertIn("仅显示第 1–2 条，共 5 条",summary["markdown"])
+        self.assertNotIn("T4",summary["markdown"])
+        code,body=get("/api/state?limit=2")
+        state=json.loads(body)
+        self.assertEqual(len(state["tasks"]),2)
+        self.assertEqual(state["next_offset"],2)
+        code,body=get("/?limit=2")
+        self.assertIn("下一页",body); self.assertIn("offset=2",body)
+        self.assertIn("T0",body); self.assertNotIn("T4",body)
+        code,body=get("/api/export.md")  # full report stays complete
+        self.assertIn("T4",body)
+        srv.shutdown()
+        # Byte budget cuts before the count limit; a single task
+        # over the whole budget is still returned whole.
+        q=TaskQueue()
+        big=q.add("BIG","p"); big.result="x"*(3*1024*1024)
+        q.add("NEXT","p").result="y"*(2*1024*1024)
+        srv,base=self._srv(q)
+        code,body=get("/api/tasks?limit=200")
+        page=json.loads(body)
+        self.assertEqual([t["title"] for t in page["tasks"]],["BIG"])
+        self.assertEqual(page["next_offset"],1)
+        self.assertLessEqual(page["page_bytes"],4*1024*1024)
+        srv.shutdown()
+
+    def test_oversized_body_413_not_broken_pipe(self):
+        # Audit low #2: server drains a just-oversized body before
+        # the 413, so repeated oversized posts all read the 413
+        # instead of dying on a connection reset mid-send.
+        q=TaskQueue(); q.add("A","p")
+        srv,base=self._srv(q)
+        for _ in range(5):
+            code,_=self._post(base,"/api/tasks",
+                              {"title":"x"*(1024*1024),"prompt":"p"})
+            self.assertEqual(code,413)
+        srv.shutdown()
 
     def test_owner_token_guards_owner_routes_and_body_cap(self):
         q=TaskQueue(); a=q.add("A","p")

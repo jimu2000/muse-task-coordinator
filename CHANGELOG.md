@@ -1,4 +1,6 @@
 # 更新日志
+## v0.7.4
+- v0.7.1 新增模块独立审计两项低优先级修复：① Python 中枢有界读取与 Worker 对齐——`GET /api/tasks`、`/api/summary`、`/api/state` 与看板 `/` 同样接受 `?limit=&offset=`（默认 100、上限 200、无符号整数校验、非法 400），一页同时受任务数与累计序列化字节（4 MiB）双重预算，JSON 响应带 `total/limit/offset/has_more/next_offset/page_bytes/page_byte_budget`，`counts` 与 Markdown 页眉统计全队列、正文只含本页并在截断时提示，看板给「下一页」链接；`/api/export.md` 仍为完整报告。② 超大请求体 413 前先有界排空（上限 4 MiB）再响应，客户端不再因连接重置看到 BrokenPipe 而非 413；声明超大 body 不读完、响应后关连接。测试 Python 252/252、Worker 141/141。
 ## v0.7.1
 - 安全加固审计（Python / Worker / 部署三路，无 P0，P1 全修）：worker 卡片字段限长（caps/tools 64×128、model/cost ≤64、meta 对象深度≤8/≤4KiB，双端）防深嵌套 meta 毒化 hub 与 workers 值撑爆；密钥扫描补齐 heartbeat next_action、worker 卡片、approve response（此前可随信封广播给下一领取者）；限流改主体主桶（换出口 IP 不再绕过）+ 未鉴权 IP 桶；Python anon 模式强制 Host 回环校验防 DNS rebinding，连接数全局/per-IP 上限防慢速耗尽线程；Markdown 产物名/URL 控制字符折叠/百分号编码防注入。
 - 性能型 DoS 收敛：Worker 上游信封按领取扫描缓存父任务计量（保留量以 4MiB 封顶、超限 413 仍报精确字节）、级联失败改迭代邻接表（长链不再递归 O(N²)）、相同拒绝事件 60 秒合并计数（刷拒绝不再挤掉审计）、notified/recovery 改按任务批量 get、无操作 heartbeat 不重写 tasks 值、webhook 5 秒超时+失败 3 次后 60 秒重放冷却；Python 持久化按变更范围保存（未变记录不复制/不哈希/不重写，心跳不再重写归档）。
