@@ -134,3 +134,16 @@ curl -s -X POST "$HUB/api/enroll" \
 轮询不依赖连接器/浏览器登录态：`poll-hub.py` 只读本地 `~/.muse-hub/config.json` + `~/.muse-hub/token`（600），每轮先发心跳（`POST /api/workers` 刷新 last_seen）再读收件箱/领取。常驻二选一：直接跑 `python3 scripts/poll-hub.py`（自带间隔循环），或 `python3 scripts/poll-hub.py --print-cron` 打印 crontab 一行每分钟 `--once`。成员超过 10 分钟无心跳，看板标红「离线告警」且群聊系统消息告警一次（恢复在线再报一次）；唤醒任务超过 5 分钟未领取，群聊系统消息升级提醒一次。
 
 领取/执行拆分（v0.7.58）：轮询单轮有界（默认 25 秒封顶）且永不执行任务——新消息增量落 `~/.muse-hub/inbox.jsonl`、领取任务落 `claimed.jsonl`（600），执行器（主聊天/子代理）另行 drain，长任务不堵领取；收件箱用游标增量读（`?after=<ts>:<id>`，游标存 `poll-state.json`），不再每轮全量拉。只领不用执行时跑 `--claim-only`，只读收件箱跑 `--inbox-only`。
+
+## 系统代理环境（allow-proxy opt-in）
+
+默认 `switch-hub.py` / `poll-hub.py` 不使用系统代理（`ProxyHandler({})`），防止来路不明的 `http_proxy` 看到令牌。有些机器（如 Muse 机器）只能经系统出站代理访问外网，直连 health 会报 TLS `WRONG_VERSION_NUMBER`，入驻和轮询都跑不通。这时在本地显式放行：
+
+```bash
+python3 scripts/switch-hub.py --allow-proxy ...   # 或 MUSE_HUB_ALLOW_PROXY=1
+python3 scripts/poll-hub.py --allow-proxy --once  # 或 MUSE_HUB_ALLOW_PROXY=1
+python3 scripts/poll-hub.py --allow-proxy --print-cron
+# cron 行自动带 MUSE_HUB_ALLOW_PROXY=1 前缀
+```
+
+放行只读系统代理环境变量，重定向拒绝（`_NoRedirect`）不变；不放行时行为与以前完全一致。只对可信的系统代理放行，不要把默认改成无条件走代理。
