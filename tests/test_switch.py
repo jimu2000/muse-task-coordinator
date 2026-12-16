@@ -736,3 +736,108 @@ class PollAlternateEntryAndRetry(unittest.TestCase):
                 self.assertIn("claim HTTP 200", r.stdout)
         finally:
             old.close()
+
+
+class AllowProxyOptIn(unittest.TestCase):
+    """Explicit local opt-in only: default still ignores proxy
+    env (see test_claim_code_passthrough_and_proxy_env_ignored);
+    --allow-proxy / MUSE_HUB_ALLOW_PROXY=1 reads system proxy."""
+
+    def _env(self, proxy_base, **extra):
+        env = dict(os.environ, http_proxy=proxy_base,
+                   https_proxy=proxy_base, HTTP_PROXY=proxy_base)
+        env.pop("no_proxy", None); env.pop("NO_PROXY", None)
+        env.pop("MUSE_HUB_ALLOW_PROXY", None)
+        env.update(extra)
+        return env
+
+    def test_switch_allow_proxy_explicit_opt_in(self):
+        hub = StubHub({})
+        # proxy receives absolute-URI requests and answers as hub
+        proxy = StubHub({
+            ("GET", hub.base + "/health"): (200, {"ok": True}),
+            ("POST", hub.base + "/api/enroll/claim"):
+                (200, {"token": "fresh-token-value-0123456789"}),
+            ("GET", hub.base + "/api/whoami"):
+                (200, {"name": "muse-2"}),
+            ("POST", hub.base + "/api/claim"): (200, {"task": None}),
+            ("POST", hub.base + "/api/chat"): (201, {"ok": True})})
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                config = os.path.join(td, "config.json")
+                creds = os.path.join(td, "credentials.json")
+                token_file = os.path.join(td, "token")
+                with open(config, "w") as f:
+                    json.dump({"hub_url": "https://old.example.com",
+                               "worker": "muse-2"}, f)
+                with open(creds, "w") as f:
+                    json.dump({"hub_url": "https://old.example.com",
+                               "worker": "muse-2",
+                               "token": "existing-token-value"}, f)
+                r = subprocess.run(
+                    [sys.executable, SCRIPT, "--hub", hub.base,
+                     "--worker", "muse-2", "--claim",
+                     "--allow-proxy",
+                     "--config", config, "--credentials", creds,
+                     "--token-file", token_file],
+                    capture_output=True, text=True, timeout=60,
+                    env=self._env(proxy.base))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue(proxy.hits)
+                self.assertEqual(hub.hits, [])
+        finally:
+            hub.close(); proxy.close()
+
+    def test_poll_allow_proxy_env_opt_in_and_cron(self):
+        # --print-cron carries the env prefix only when opted in
+        env = self._env("http://127.0.0.1:9",
+                        MUSE_HUB_ALLOW_PROXY="1")
+        r = subprocess.run([sys.executable, POLL, "--print-cron"],
+                           capture_output=True, text=True,
+                           timeout=60, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("MUSE_HUB_ALLOW_PROXY=1 /usr/bin/python3",
+                      r.stdout)
+        r = subprocess.run(
+            [sys.executable, POLL, "--print-cron", "--allow-proxy"],
+            capture_output=True, text=True, timeout=60,
+            env=self._env("http://127.0.0.1:9"))
+        self.assertIn("MUSE_HUB_ALLOW_PROXY=1", r.stdout)
+        r = subprocess.run([sys.executable, POLL, "--print-cron"],
+                           capture_output=True, text=True,
+                           timeout=60,
+                           env=self._env("http://127.0.0.1:9"))
+        self.assertNotIn("MUSE_HUB_ALLOW_PROXY", r.stdout)
+        # functional: env opt-in routes poll traffic via proxy
+        hub = StubHub({})
+        proxy = StubHub({
+            ("GET", hub.base + "/api/client-config"):
+                (200, {"version": 0, "poll_seconds": 60,
+                       "hub_url": ""}),
+            ("POST", hub.base + "/api/workers"): (201, {"ok": True}),
+            ("GET", hub.base + "/api/chat/inbox?limit=50"):
+                (200, {"messages": []}),
+            ("POST", hub.base + "/api/claim"): (200, {"task": None})})
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                config = os.path.join(td, "config.json")
+                token_file = os.path.join(td, "token")
+                with open(config, "w") as f:
+                    json.dump({"hub_url": hub.base,
+                               "worker": "muse-2",
+                               "poll_seconds": 60,
+                               "config_version": 0}, f)
+                with open(token_file, "w") as f:
+                    f.write("poll-token-value\n")
+                r = subprocess.run(
+                    [sys.executable, POLL, "--once",
+                     "--config", config,
+                     "--token-file", token_file],
+                    capture_output=True, text=True, timeout=60,
+                    env=self._env(proxy.base,
+                                  MUSE_HUB_ALLOW_PROXY="1"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue(proxy.hits)
+                self.assertEqual(hub.hits, [])
+        finally:
+            hub.close(); proxy.close()

@@ -133,9 +133,28 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise _RedirectRefused(code)
 
 
-# No proxy env either: a stray http_proxy must not see the token.
-_OPENER = urllib.request.build_opener(
-    urllib.request.ProxyHandler({}), _NoRedirect())
+def _proxy_allowed():
+    """Explicit local opt-in only: MUSE_HUB_ALLOW_PROXY=1.
+
+    Default stays no-proxy so a stray http_proxy cannot see the
+    token. Some hosts (e.g. Muse machines) can only reach the
+    internet through a system egress proxy; direct health then
+    fails with TLS WRONG_VERSION_NUMBER. The owner/worker must
+    opt in locally -- the hub can never push this on."""
+    return os.environ.get("MUSE_HUB_ALLOW_PROXY") == "1"
+
+
+def _make_opener(allow_proxy=None):
+    if allow_proxy is None:
+        allow_proxy = _proxy_allowed()
+    # No proxy by default; only an explicit opt-in reads the
+    # system proxy env. _NoRedirect is unchanged either way.
+    proxy = urllib.request.ProxyHandler() if allow_proxy \
+        else urllib.request.ProxyHandler({})
+    return urllib.request.build_opener(proxy, _NoRedirect())
+
+
+_OPENER = _make_opener()
 
 
 class StepFailure(Exception):
@@ -318,11 +337,18 @@ def main(argv=None):
                     default=os.path.expanduser("~/.muse-hub/token"),
                     help="plain local token file (600); polling "
                          "scripts read the token from here")
+    ap.add_argument("--allow-proxy", action="store_true",
+                    help="本地确认：允许经系统代理访问中枢"
+                         "（等价于 MUSE_HUB_ALLOW_PROXY=1；"
+                         "默认不用代理）")
     ap.add_argument("--poll-seconds", type=int, default=60)
     ap.add_argument("--timeout", type=float, default=15)
     ap.add_argument("--retry-base", type=float, default=1.0,
                     help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    global _OPENER
+    if args.allow_proxy or _proxy_allowed():
+        _OPENER = _make_opener(True)
     if args.claim_code:
         args.claim = True
     try:

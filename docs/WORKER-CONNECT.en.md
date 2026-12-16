@@ -129,3 +129,16 @@ After the token lands in local `~/.muse-hub/token` (0600), poll with `scripts/po
 Polling never depends on a connector/browser login session: `poll-hub.py` reads only the local `~/.muse-hub/config.json` + `~/.muse-hub/token` (600), sends a heartbeat first (`POST /api/workers` refreshes last_seen), then reads inbox/claim. Keep it resident either by running `python3 scripts/poll-hub.py` (built-in interval loop) or `python3 scripts/poll-hub.py --print-cron` for a per-minute `--once` crontab line. A member with no heartbeat for over 10 minutes is marked red (offline alert) on the board with one system chat alert (and one recovery note); a wake task unclaimed for over 5 minutes escalates once in group chat.
 
 Claim/execution split (v0.7.58): a poll round is bounded (25s cap) and never executes work -- new messages spool incrementally to `~/.muse-hub/inbox.jsonl`, claimed tasks to `claimed.jsonl` (600), drained by a separate executor, so long tasks never block claiming; inbox reads are cursor-incremental (`?after=<ts>:<id>`, cursor in `poll-state.json`), never a full re-download. Use `--claim-only` or `--inbox-only` to run one half.
+
+## System-proxy environments (allow-proxy opt-in)
+
+By default `switch-hub.py` / `poll-hub.py` ignore the system proxy (`ProxyHandler({})`) so a stray `http_proxy` cannot see the token. Some hosts (e.g. Muse machines) can only reach the internet through a system egress proxy; direct health then fails with TLS `WRONG_VERSION_NUMBER` and enrollment/polling cannot run. Opt in explicitly, locally:
+
+```bash
+python3 scripts/switch-hub.py --allow-proxy ...   # or MUSE_HUB_ALLOW_PROXY=1
+python3 scripts/poll-hub.py --allow-proxy --once  # or MUSE_HUB_ALLOW_PROXY=1
+python3 scripts/poll-hub.py --allow-proxy --print-cron
+# the cron line automatically carries the MUSE_HUB_ALLOW_PROXY=1 prefix
+```
+
+Opting in only reads the system proxy environment; redirect refusal (`_NoRedirect`) is unchanged, and without the opt-in behavior is exactly as before. Only opt in for a trusted system proxy; never make proxy use unconditional by default.
