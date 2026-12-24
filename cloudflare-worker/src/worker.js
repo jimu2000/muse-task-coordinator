@@ -346,7 +346,7 @@ const RESERVED_WORKER_NAMES = new Set(["owner", "all", "system"]);
 const isReservedWorkerName = (n) =>
   typeof n === "string" && RESERVED_WORKER_NAMES.has(n.toLowerCase());
 // ===== 配置区结束 =====
-const VERSION = "0.8.4";
+const VERSION = "0.8.5";
 // One-click deploy button pinned at the very top (board topbar + login).
 const DEPLOY_URL = "https://deploy.workers.cloudflare.com/?url=https://github.com/jimu2000/muse-task-coordinator/tree/main/cloudflare-worker";
 const DEPLOY_BTN = `<a class=deploy-btn href="${DEPLOY_URL}" target=_blank rel=noopener title="Deploy to Cloudflare（一键部署）">☁️ Deploy to Cloudflare</a>`;
@@ -370,6 +370,7 @@ const jsonText = (text, status = 200) => new Response(text, {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 const EVENT_LABELS={task_created:"派活",task_claimed:"领取",task_done:"完成",task_failed:"失败",task_canceled:"取消",input_required:"待确认",task_requeued:"回收重派",enroll_claimed:"成员入驻",enroll_revoked:"撤销令牌",worker_deleted:"删除成员",secret_pubkey_registered:"登记公钥",secret_sent:"发加密包",secret_fetched:"取加密包",secret_revoked:"撤销加密包",worker_registered:"成员注册",lock_claimed:"占锁",lock_released:"放锁",lock_conflict:"锁冲突",schedule_dispatched:"定时派活",worker_priority_set:"设优先级",task_retried:"重试",task_reassigned:"改派",task_deleted:"删除任务"};
+function syncWorkerCap(caps, worker){const out=(caps||[]).filter(c=>!String(c).startsWith("worker:"));if(worker)out.push("worker:"+worker);return [...new Set(out)];}
 const DETAIL_KEY_LABELS={title:"标题",worker:"执行者",assigned_worker:"执行者",reason:"原因",status:"状态",error:"错误",result:"结果",priority:"优先级",resource:"资源",from:"来源",to:"目标",count:"数量"};
 function detailValue(v){if(v==null)return "空";if(typeof v==="boolean")return v?"是":"否";if(typeof v==="number")return String(v);if(Array.isArray(v))return v.length+" 项";if(typeof v==="object"){for(const k of ["title","name","label","status","reason"])if(v[k]!=null&&v[k]!=="")return detailValue(v[k]);return Object.keys(v).length+" 项";}const t=String(v).split(/\s+/).join(" ");return t.length>40?t.slice(0,40)+"…":t;}
 function formatEventDetail(d){if(!d)return "—";if(typeof d!=="object")return detailValue(d);const parts=Object.entries(d).filter(([,v])=>v!=null&&v!=="").map(([k,v])=>(DETAIL_KEY_LABELS[k]||k)+"："+detailValue(v));const out=parts.join(" · ")||"—";return out.length>160?out.slice(0,160)+"…":out;}
@@ -6516,6 +6517,21 @@ export class CoordinatorHub {
       return !!thread && (thread.participants.includes(me) ||
         thread.participants.includes("all"));
     }
+    // v0.8.5: task artifacts -- assignee/claimant may download
+    // spec packs uploaded to the originally designated worker.
+    if (meta.id) {
+      const tasks = (await this.state.storage.get("tasks")) || [];
+      for (const t of tasks) {
+        if (me !== t.assigned_worker && me !== t.claimed_by &&
+            !(t.required_capabilities || []).includes("worker:" + me))
+          continue;
+        for (const a of t.artifacts || []) {
+          const url = String((a && a.url) || a || "");
+          if (url.replace(/\/+$/, "").split("/").pop() === meta.id)
+            return true;
+        }
+      }
+    }
     return false;
   }
   // -- sealed secrets (v0.7.66, Python parity): ciphertext only.
@@ -10094,11 +10110,15 @@ async function createSwitchPackage(){const worker=document.getElementById("enrol
           t.status = "pending"; t.claimed_by = ""; t.claim_id = "";
           t.heartbeat_at = 0; t.finished_at = 0; t.input_request = null;
           t.approved_at = now(); t.updated_at = now();
-          if (body.assigned_worker) t.assigned_worker =
+          if (body.assigned_worker) { t.assigned_worker =
             String(body.assigned_worker);
+            t.required_capabilities = syncWorkerCap(
+              t.required_capabilities, t.assigned_worker); }
           this.record(events, "task_retried", id, "", { batch: true });
         } else if (action === "reassign") {
           t.assigned_worker = String(body.assigned_worker || "");
+          t.required_capabilities = syncWorkerCap(
+            t.required_capabilities, t.assigned_worker);
           if (t.status === "running") { t.status = "pending";
             t.claimed_by = ""; t.claim_id = ""; t.heartbeat_at = 0; }
           t.updated_at = now();
@@ -10163,14 +10183,18 @@ async function createSwitchPackage(){const worker=document.getElementById("enrol
         t.status = "pending"; t.claimed_by = ""; t.claim_id = "";
         t.heartbeat_at = 0; t.finished_at = 0; t.input_request = null;
         t.approved_at = now(); t.updated_at = now();
-        if (body.assigned_worker) t.assigned_worker =
+        if (body.assigned_worker) { t.assigned_worker =
           String(body.assigned_worker);
+          t.required_capabilities = syncWorkerCap(
+            t.required_capabilities, t.assigned_worker); }
         this.record(events, "task_retried", t.id, "", {});
         await this.saveTasksAndEvents(tasks, events, {}, [], null, "hard");
         return json({ ok: true, status: t.status });
       }
       if (action === "reassign") {
         t.assigned_worker = String(body.assigned_worker || "");
+        t.required_capabilities = syncWorkerCap(
+          t.required_capabilities, t.assigned_worker);
         if (t.status === "running") { t.status = "pending";
           t.claimed_by = ""; t.claim_id = ""; t.heartbeat_at = 0; }
         t.updated_at = now();
@@ -10372,12 +10396,15 @@ async function createSwitchPackage(){const worker=document.getElementById("enrol
         // claimed another worker's designated task releases it
         // straight back to pending, hard-routed to the named
         // worker -- no owner push, no waiting for approval.
-        const _reqText = displayText(inputRequest);
-        if (/误领|misclaim|改派|reassign/i.test(_reqText)) {
-          const _names = [..._reqText.matchAll(
-            /(?:worker:)?(muse-[A-Za-z0-9_-]+)/g)].map(m => m[1]);
-          const _target = _names.find(n => n !== (body.worker || ""));
-          if (_target) {
+        const _reqText = String(
+          (inputRequest && inputRequest.question) || "");
+        const _m = _reqText.match(
+          /(?:误领|misclaim)[^。；;\n]{0,40}?(?:请?改派(?:给)?|应派(?:给)?|派给|reassign(?:\s+to)?)\s*(?:worker:)?(muse-[A-Za-z0-9_-]+)|(?:请改派(?:给)?|改派给|reassign\s+to)\s*(?:worker:)?(muse-[A-Za-z0-9_-]+)/i);
+        const _neg = !!_m && /不要|勿|别|not\s|don't|never/i.test(
+          _reqText.slice(Math.max(0, _m.index - 8), _m.index + _m[0].length));
+        if (_m && !_neg) {
+          const _target = _m[1] || _m[2] || "";
+          if (_target && _target !== (body.worker || "")) {
             t.assigned_worker = _target;
             t.required_capabilities = [...new Set(
               [...(t.required_capabilities || [])

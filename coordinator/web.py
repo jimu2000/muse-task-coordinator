@@ -1654,6 +1654,26 @@ def make_handler(queue, store=None, token="", notifier=None, heartbeat_timeout=3
             if to.startswith("thread:"):
                 return self._thread_visible(
                     chat.get_thread(to[7:]), me)
+            # v0.8.5: task artifacts -- the file was uploaded to the
+            # originally designated worker, but after reassign /
+            # misclaim the new assignee (or current claimant) got
+            # 403 and the spec pack had to be re-uploaded. Anyone
+            # the task is assigned to / claimed by may download
+            # files listed in that task's artifacts.
+            fid = str(meta.get("id", ""))
+            if fid:
+                for t in queue.all():
+                    if me not in (getattr(t, "assigned_worker", ""),
+                                  getattr(t, "claimed_by", "")) and \
+                            f"worker:{me}" not in \
+                            (getattr(t, "required_capabilities", [])
+                             or []):
+                        continue
+                    for a in getattr(t, "artifacts", []) or []:
+                        url = str(a.get("url", "")) if \
+                            isinstance(a, dict) else str(a)
+                        if url.rstrip("/").rsplit("/", 1)[-1] == fid:
+                            return True
             return False
         def _file_download(self, principal, path, qs):
             rest = path[len("/api/files/"):]

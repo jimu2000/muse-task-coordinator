@@ -961,11 +961,25 @@ def _apply_message_locked(queue, msg, identity_limits=None,
         # straight back to pending hard-routed to the named worker;
         # no owner push, no waiting for approval.
         import re as _re
-        _text = str(req)
-        if _re.search(r"误领|misclaim|改派|reassign", _text, _re.I):
-            _names = _re.findall(r"(?:worker:)?(muse-[A-Za-z0-9_-]+)", _text)
-            _target = next((n for n in _names if n != worker), "")
-            if _target:
+        # Tightened (v0.8.5): only the question text, and only an
+        # explicit directive naming the target right after the verb
+        # ("误领…请改派 muse-5" / "reassign to muse-5"). Merely
+        # mentioning 改派/reassign or a muse-* name elsewhere (or a
+        # negated 不要改派) must stay a plain input_required.
+        _text = str(req.get("question") or "") if isinstance(req, dict) else ""
+        _m = _re.search(
+            r"(?:误领|misclaim)[^。；;\n]{0,40}?"
+            r"(?:请?改派(?:给)?|应派(?:给)?|派给|reassign(?:\s+to)?)"
+            r"\s*(?:worker:)?(muse-[A-Za-z0-9_-]+)"
+            r"|(?:请改派(?:给)?|改派给|reassign\s+to)"
+            r"\s*(?:worker:)?(muse-[A-Za-z0-9_-]+)",
+            _text, _re.I)
+        _neg = bool(_m) and bool(_re.search(
+            r"不要|勿|别|not\s|don'?t|never",
+            _text[max(0, _m.start() - 8):_m.end()], _re.I))
+        if _m and not _neg:
+            _target = _m.group(1) or _m.group(2) or ""
+            if _target and _target != worker:
                 t.assigned_worker = _target
                 t.required_capabilities = list(dict.fromkeys(
                     [c for c in (t.required_capabilities or [])

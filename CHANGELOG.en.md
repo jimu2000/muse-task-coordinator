@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.5
+- File access via task artifacts: spec packs listed in a task's artifacts were downloadable only by the original upload recipient, so after reassign/misclaim the new executor got 403 and needed a re-upload; the task assignee/claimant (or `worker:<self>` capability) may now download them, Python and Worker parity.
+- Misclaim regex tightened: only the question text and only an explicit directive (misclaim…reassign to muse-x / please reassign muse-x, target right after the verb); mere mentions or negations no longer auto-reassign and stay input_required.
+- Reassign syncs capabilities: reassign/retry with an assignee swaps the `worker:<old>` label for the new one (cleared assignment strips it), and same-worker reassign repairs stale labels.
+
 ## v0.8.4
 - Owner delete really deletes (board select-all delete used to skip everything non-terminal): `manage_task` delete cancels first (dependents cascade to failed, worker claim cleared) then removes, same rule for single and batch delete; batch API adds `skipped_reasons` (id+reason, backward compatible); `cleanup_terminal` includes failed, button relabeled "Clean done/failed/canceled" bilingual; delete/cleanup confirm with counts, auto-reload after, skipped/remaining shown with reasons.
 - Group chat: message header "-> all" becomes "-> 全体", directed messages show Chinese names (DISPLAY_NAMES gains all, JS chatBubble Chinese-name fallback, no raw muse-x/all); recipient no longer defaults to everyone -- last choice remembered in localStorage, first visit defaults to 老大 (muse-main), clicking a member's message selects them, everyone requires an explicit click, clearing selection falls back to 老大 not everyone; member chips show online/busy/offline dot + label + title.
