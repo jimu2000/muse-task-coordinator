@@ -346,15 +346,15 @@ class Http407Retry(ProxyRefreshBase):
 class Version083(unittest.TestCase):
     def test_version_files_agree(self):
         self.assertEqual((ROOT / "VERSION").read_text().strip(),
-                         "0.8.5")
-        self.assertIn('__version__ = "0.8.5"',
+                         "0.8.6")
+        self.assertIn('__version__ = "0.8.6"',
                       (ROOT / "coordinator/__init__.py").read_text())
-        self.assertIn('const VERSION = "0.8.5";',
+        self.assertIn('const VERSION = "0.8.6";',
                       (ROOT / "cloudflare-worker/src/worker.js")
                       .read_text())
         for name in ("README.md", "README.en.md",
                      "CHANGELOG.md", "CHANGELOG.en.md"):
-            self.assertIn("v0.8.5", (ROOT / name).read_text(), name)
+            self.assertIn("v0.8.6", (ROOT / name).read_text(), name)
 
 
 if __name__ == "__main__":

@@ -5,14 +5,30 @@ HTTPS is required except for loopback (local hub / local webhook).
 Redirects are refused outright: urllib would otherwise resend the
 Authorization header to the redirect target.
 """
-import urllib.parse, urllib.request
+import ipaddress, urllib.parse, urllib.request
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
+def _is_disallowed_literal_ip(hostname):
+    """Return True if hostname is a non-global literal IP address."""
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return (ip.is_private or ip.is_link_local or ip.is_loopback
+            or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
+
 def check_url(url, allow_http=False):
-    """Raise ValueError unless url is https (or loopback http)."""
+    """Raise ValueError unless url is https (or loopback http).
+
+    When allow_http is False, literal private/link-local/loopback/reserved/
+    multicast/unspecified IP targets on https:// are refused as SSRF defense.
+    """
     p = urllib.parse.urlparse(url or "")
     if p.scheme == "https" and p.hostname:
+        if not allow_http and _is_disallowed_literal_ip(p.hostname):
+            raise ValueError(
+                f"refusing private/link-local/loopback/reserved IP URL {url!r}")
         return url
     if p.scheme == "http" and p.hostname and \
             (allow_http or p.hostname in LOOPBACK):

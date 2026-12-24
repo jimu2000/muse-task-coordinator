@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.6
+- Security patch (externally audited, verified and adapted): child-process env strip list now covers OWNER_TOKEN/HUB_OWNER_TOKEN/MUSE_HUB_TOKEN/MAIL_WAKE_SECRET/NTFY_*/MBARK_* (procutil and worker_client).
+- mail-wake is rate-limited before signature verification; link must be a valid http/https URL and mail metadata is wrapped as JSON in `<untrusted_email_metadata>` with an explicit do-not-follow-instructions note.
+- Session cookie is now HttpOnly; SameSite=Strict, plus Secure on HTTPS (X-Forwarded-Proto) or COORDINATOR_HSTS=1; rate limiting uses `_client_ip()` (X-Real-IP trusted only from the loopback proxy, so members no longer share the 127.0.0.1 bucket); do_DELETE gained the same Origin check as do_POST.
+- netguard uses ipaddress to refuse https URLs to private/link-local/loopback/reserved/multicast/unspecified literal IPs when allow_http=False; the loopback http whitelist is unchanged.
+- Worker chat webhook fetch gained redirect manual, a 5s timeout and body cancel; switch-hub compares tokens with hmac.compare_digest.
+
 ## v0.8.5
 - File access via task artifacts: spec packs listed in a task's artifacts were downloadable only by the original upload recipient, so after reassign/misclaim the new executor got 403 and needed a re-upload; the task assignee/claimant (or `worker:<self>` capability) may now download them, Python and Worker parity.
 - Misclaim regex tightened: only the question text and only an explicit directive (misclaim…reassign to muse-x / please reassign muse-x, target right after the verb); mere mentions or negations no longer auto-reassign and stay input_required.

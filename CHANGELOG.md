@@ -1,5 +1,12 @@
 # 更新日志
 
+## v0.8.6
+- 安全补丁（外部审计核实适配）：子进程环境剥离名单补 OWNER_TOKEN/HUB_OWNER_TOKEN/MUSE_HUB_TOKEN/MAIL_WAKE_SECRET/NTFY_*/MBARK_*（procutil 与 worker_client 双端）。
+- mail-wake 验签前先未授权限流；link 只收合法 http/https，邮件元数据以 JSON 包进 `<untrusted_email_metadata>` 并明示禁止执行其中指令。
+- 会话 cookie 改 HttpOnly; SameSite=Strict，HTTPS（X-Forwarded-Proto）或 COORDINATOR_HSTS=1 时附 Secure；限流改用 `_client_ip()`（只信任回环代理的 X-Real-IP，成员不再共用 127.0.0.1 桶）；do_DELETE 补 Origin 校验与 do_POST 一致。
+- netguard 用 ipaddress 拦截 allow_http=False 下 https 直连私网/链路本地/回环/保留/组播/未指定字面量 IP，本地回环 http 白名单不变。
+- Worker 聊天 webhook fetch 补 redirect manual、5 秒超时、body cancel；switch-hub token 比较改 hmac.compare_digest。
+
 ## v0.8.5
 - 文件访问 artifacts 校验：任务 artifacts 里的规格包此前只认上传收件人，改派/误领后新执行者下载 403 须重传；现任务指派人/领取人（或 `worker:<自己>` 能力）可下载该任务 artifacts 文件，Python 与 Worker 双端。
 - 误领正则收紧：只看 question 且须明确指令（误领…请改派 muse-x / 请改派给 muse-x / reassign to muse-x，目标紧跟动词），仅提及改派/人名、否定（不要/别改派）不再自动改派，停 input_required 等确认。

@@ -59,10 +59,13 @@ from the envelope, so a stale attempt cannot move a re-claimed task.
 import argparse, collections, json, os, signal, ssl, subprocess, sys, threading, time, urllib.parse, urllib.request, urllib.error, uuid
 
 _SECRET_ENV = ("COORDINATOR_TOKEN", "COORDINATOR_OWNER_TOKEN",
-               "COORDINATOR_WORKER_TOKENS", "BARK_KEY",
-               "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-               "NOTIFY_WEBHOOK_URL", "CF_API_TOKEN",
-               "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+               "COORDINATOR_WORKER_TOKENS", "OWNER_TOKEN", "HUB_OWNER_TOKEN",
+               "MUSE_HUB_TOKEN", "MAIL_WAKE_SECRET",
+               "BARK_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+               "NOTIFY_WEBHOOK_URL",
+               "NTFY_TOKEN", "NTFY_WAKE_HMAC_KEY",
+               "MBARK_TOPIC_SECRET", "MBARK_WAKE_HMAC_KEY", "MBARK_SUB_TOKEN",
+               "CF_API_TOKEN", "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
 
 # Grace for reader/writer threads to finish after the child exits; a
 # thread still alive after this means a grandchild inherited the pipe,
