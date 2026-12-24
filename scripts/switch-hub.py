@@ -44,6 +44,7 @@ hub moves then only change the host.
 """
 import argparse
 import hashlib
+import hmac
 import secrets
 import time
 import datetime
@@ -620,7 +621,8 @@ def main(argv=None):
                     f"POST {path} -> HTTP {status}: "
                     f"{str(body)[:200]}", fail_next)
             redeemed = True
-            if body.get("token") and body["token"] != token:
+            if body.get("token") and not hmac.compare_digest(
+                    str(body["token"]), str(token)):
                 # Older hub minted its own token: adopt and
                 # persist it immediately, before whoami.
                 token = body["token"]

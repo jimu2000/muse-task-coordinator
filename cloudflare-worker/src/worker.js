@@ -346,7 +346,7 @@ const RESERVED_WORKER_NAMES = new Set(["owner", "all", "system"]);
 const isReservedWorkerName = (n) =>
   typeof n === "string" && RESERVED_WORKER_NAMES.has(n.toLowerCase());
 // ===== 配置区结束 =====
-const VERSION = "0.8.5";
+const VERSION = "0.8.6";
 // One-click deploy button pinned at the very top (board topbar + login).
 const DEPLOY_URL = "https://deploy.workers.cloudflare.com/?url=https://github.com/jimu2000/muse-task-coordinator/tree/main/cloudflare-worker";
 const DEPLOY_BTN = `<a class=deploy-btn href="${DEPLOY_URL}" target=_blank rel=noopener title="Deploy to Cloudflare（一键部署）">☁️ Deploy to Cloudflare</a>`;
@@ -6517,7 +6517,7 @@ export class CoordinatorHub {
       return !!thread && (thread.participants.includes(me) ||
         thread.participants.includes("all"));
     }
-    // v0.8.5: task artifacts -- assignee/claimant may download
+    // v0.8.6: task artifacts -- assignee/claimant may download
     // spec packs uploaded to the originally designated worker.
     if (meta.id) {
       const tasks = (await this.state.storage.get("tasks")) || [];
@@ -7042,11 +7042,18 @@ export class CoordinatorHub {
       }
     }
     const hook = this.env.NOTIFY_WEBHOOK_URL;
-    if (hook) { try { await fetch(hook, { method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ event: "chat_message", from, to,
-        msg_id: msg.id, body: text.slice(0, 500),
-        files: fileIds.length }) }); } catch {} }
+    if (hook) {
+      try {
+        const res = await fetch(hook, { method: "POST",
+          redirect: "manual",
+          signal: AbortSignal.timeout(5000),
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ event: "chat_message", from, to,
+            msg_id: msg.id, body: text.slice(0, 500),
+            files: fileIds.length }) });
+        try { await res?.body?.cancel(); } catch {}
+      } catch {}
+    }
     return json({ ok: true, message: msg, command, wake_tasks: wakeTasks }, 201);
   }
   async chatInboxData(principal, url) {

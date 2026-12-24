@@ -8,10 +8,13 @@ while reading so a runaway command cannot OOM the worker.
 import collections, os, signal, subprocess, threading, time
 
 SECRET_ENV = ("COORDINATOR_TOKEN", "COORDINATOR_OWNER_TOKEN",
-              "COORDINATOR_WORKER_TOKENS", "BARK_KEY",
-              "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-              "NOTIFY_WEBHOOK_URL", "CF_API_TOKEN",
-              "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+              "COORDINATOR_WORKER_TOKENS", "OWNER_TOKEN", "HUB_OWNER_TOKEN",
+              "MUSE_HUB_TOKEN", "MAIL_WAKE_SECRET",
+              "BARK_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+              "NOTIFY_WEBHOOK_URL",
+              "NTFY_TOKEN", "NTFY_WAKE_HMAC_KEY",
+              "MBARK_TOPIC_SECRET", "MBARK_WAKE_HMAC_KEY", "MBARK_SUB_TOKEN",
+              "CF_API_TOKEN", "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
 OUTPUT_CAP_BYTES = 256 * 1024
 # Grace for reader/writer threads to finish after the child exits.
 # Pipes EOF promptly on exit; a thread still alive after this means a
