@@ -1,5 +1,10 @@
 # 更新日志
 
+## v0.8.5
+- 文件访问 artifacts 校验：任务 artifacts 里的规格包此前只认上传收件人，改派/误领后新执行者下载 403 须重传；现任务指派人/领取人（或 `worker:<自己>` 能力）可下载该任务 artifacts 文件，Python 与 Worker 双端。
+- 误领正则收紧：只看 question 且须明确指令（误领…请改派 muse-x / 请改派给 muse-x / reassign to muse-x，目标紧跟动词），仅提及改派/人名、否定（不要/别改派）不再自动改派，停 input_required 等确认。
+- reassign 同步 capabilities：改派/retry 带指派人时 `worker:<旧名>` 同步换新（清空指派则剥离），同人改派也会修复存量 stale 标签，不再被旧标签硬路由。
+
 ## v0.8.4
 - 任务删除真删（主人截图投诉看板全选删不掉）：`manage_task` delete 对非终态先 cancel（依赖级联 failed、清 worker claim）再删除，单删与批量删除同规，不再跳过；batch 接口新增 `skipped_reasons`（id+原因，向后兼容）；`cleanup_terminal` 含 failed，按钮改「清理已完成/失败/已取消」中英同步；批量/单任务删除与清理前 confirm 写明条数，完成后自动刷新，跳过/剩余未处理显示原因。
 - 群聊四项：消息头「→ all」改「→ 全体」，定向显示中文名（DISPLAY_NAMES 补 all，JS chatBubble 中文名映射 fallback，不露 muse-x/all 原始值）；收件人默认不再停全体——localStorage 记住上次选择，首次默认老大，点某人消息自动选中那个人，全体须主动点，选空回老大不回全体；成员 chip 加在线/忙碌/离线圆点+小字+title。

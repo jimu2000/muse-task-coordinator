@@ -2161,6 +2161,13 @@ def _scc_units(order, edges):
     units.sort(key=lambda unit: index[unit[0]])
     return units
 
+
+def _sync_worker_cap(caps, worker):
+    """required_capabilities with worker:* replaced by worker's label."""
+    out=[c for c in (caps or []) if not str(c).startswith("worker:")]
+    if worker: out.append(f"worker:{worker}")
+    return list(dict.fromkeys(out))
+
 class TaskQueue:
     """Thread-safe task queue with dependency gating, event trace, dedup."""
     def __init__(self):
@@ -4968,7 +4975,10 @@ class TaskQueue:
                 t.status=TaskStatus.PENDING; t.claimed_by=""; t.claim_id=""
                 t.heartbeat_at=0.0; t.finished_at=0.0; t.input_request=None
                 t.approved_at=time.time(); t.updated_at=time.time()
-                if assigned_worker: t.assigned_worker=assigned_worker
+                if assigned_worker:
+                    t.assigned_worker=assigned_worker
+                    t.required_capabilities=_sync_worker_cap(
+                        t.required_capabilities, assigned_worker)
                 self.record_event("task_retried", tid, detail={})
                 return t
             if action=="reassign":
@@ -4977,9 +4987,18 @@ class TaskQueue:
                 # event, no updated_at churn). RUNNING still
                 # resets to PENDING below even for same target.
                 if (t.assigned_worker or "") == (assigned_worker or "") \
-                        and t.status != TaskStatus.RUNNING:
+                        and t.status != TaskStatus.RUNNING \
+                        and not [c for c in
+                            (t.required_capabilities or [])
+                            if str(c).startswith("worker:")
+                            and c != f"worker:{assigned_worker}"]:
                     return t
                 t.assigned_worker=assigned_worker or ""
+                # v0.8.5: keep worker:<name> capability in sync --
+                # a stale label hard-routed claims to the old
+                # worker (designated_worker reads it) after reassign.
+                t.required_capabilities=_sync_worker_cap(
+                    t.required_capabilities, t.assigned_worker)
                 if t.status==TaskStatus.RUNNING:
                     t.status=TaskStatus.PENDING; t.claimed_by=""
                     t.claim_id=""; t.heartbeat_at=0.0
